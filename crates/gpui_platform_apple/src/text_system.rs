@@ -103,6 +103,12 @@ fn fonts_in_data(bytes: Cow<'static, [u8]>) -> Result<Vec<(Handle, AddedFace)>> 
         .iter()
         .filter_map(|descriptor| {
             let native_font = core_text::font::new_from_descriptor(&descriptor, 16.0);
+            // A variable font lists every named instance as its own face (SF has 369), and
+            // loading the family loads each one on the main thread. Faces that only move the
+            // weight axis add nothing: any face's axis reaches every weight. Keep the rest.
+            if sets_weight(&native_font) {
+                return None;
+            }
             let Some(family) = native_font.get_string_by_name_key(CTFontNameSpecifier::Family)
             else {
                 log::warn!("skipping an added font without a family name");
@@ -124,6 +130,25 @@ fn fonts_in_data(bytes: Cow<'static, [u8]>) -> Result<Vec<(Handle, AddedFace)>> 
             Some((Handle::from_native(&font), added_face))
         })
         .collect())
+}
+
+/// Whether this face moves the `wght` axis away from its default.
+fn sets_weight(native_font: &CTFont) -> bool {
+    unsafe extern "C" {
+        fn CTFontCopyVariation(
+            font: core_text::font::CTFontRef,
+        ) -> core_foundation::dictionary::CFDictionaryRef;
+    }
+    // SAFETY: `native_font` is a valid font. The function follows the Create Rule, so a non-null
+    // result is owned here and wrapped exactly once. It holds only non-default axis values.
+    unsafe {
+        let variation = CTFontCopyVariation(native_font.as_concrete_TypeRef());
+        !variation.is_null()
+            && core_foundation::dictionary::CFDictionary::<CFNumber, CFType>::wrap_under_create_rule(
+                variation,
+            )
+            .contains_key(&CFNumber::from(i64::from(u32::from_be_bytes(*b"wght"))))
+    }
 }
 
 /// Apple text system using CoreText for font shaping.
