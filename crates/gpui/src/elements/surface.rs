@@ -27,6 +27,7 @@ impl From<CFRetained<CVPixelBuffer>> for SurfaceSource {
 pub struct Surface {
     source: SurfaceSource,
     object_fit: ObjectFit,
+    mirrored: bool,
     style: StyleRefinement,
 }
 
@@ -36,6 +37,7 @@ pub fn surface(source: impl Into<SurfaceSource>) -> Surface {
     Surface {
         source: source.into(),
         object_fit: ObjectFit::Contain,
+        mirrored: false,
         style: Default::default(),
     }
 }
@@ -44,6 +46,12 @@ impl Surface {
     /// Set the object fit for the image.
     pub fn object_fit(mut self, object_fit: ObjectFit) -> Self {
         self.object_fit = object_fit;
+        self
+    }
+
+    /// Flip the image left to right, as a camera's own user expects to see themselves.
+    pub fn mirrored(mut self, mirrored: bool) -> Self {
+        self.mirrored = mirrored;
         self
     }
 }
@@ -111,7 +119,7 @@ impl Element for Surface {
                 );
                 let new_bounds = self.object_fit.get_bounds(bounds, size);
                 // TODO: Add support for corner_radii
-                window.paint_surface(new_bounds, surface.clone());
+                window.paint_surface(new_bounds, surface.clone(), self.mirrored);
             }
             #[allow(unreachable_patterns)]
             _ => {}

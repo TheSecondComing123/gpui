@@ -1442,11 +1442,13 @@ fn write_instances(scene: &Scene, writer: &mut InstanceBufferWriter) -> Result<I
         surfaces: writer.write_iter(scene.surfaces.iter().map(|surface| SurfaceBounds {
             bounds: surface.bounds,
             content_mask: surface.content_mask,
+            mirrored: surface.mirrored as u32,
         }))?,
         native_views: writer.write_iter(scene.native_views.iter().map(|native_view| {
             SurfaceBounds {
                 bounds: native_view.bounds,
                 content_mask: native_view.content_mask,
+                mirrored: 0,
             }
         }))?,
     })
@@ -1640,6 +1642,7 @@ enum PathTileInputIndex {
 pub struct SurfaceBounds {
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
+    pub mirrored: u32,
 }
 
 #[cfg(any(test, feature = "headless-renderer"))]
@@ -1761,7 +1764,7 @@ mod tests {
     use gpui::Point;
     use objc2_core_foundation::{CFDictionary, CFType};
     use objc2_core_video::{
-        CVPixelBufferCreate, CVPixelBufferGetBaseAddressOfPlane,
+        CVPixelBuffer, CVPixelBufferCreate, CVPixelBufferGetBaseAddressOfPlane,
         CVPixelBufferGetBytesPerRowOfPlane, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
         CVPixelBufferUnlockBaseAddress, kCVPixelBufferIOSurfacePropertiesKey,
     };
@@ -1805,8 +1808,8 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn render_core_video_surface() {
+    /// A 16x16 gray image with this brightness at each x.
+    fn gray_image_buffer(luma: impl Fn(usize) -> u8) -> CFRetained<CVPixelBuffer> {
         let surface_properties_key = unsafe { kCVPixelBufferIOSurfacePropertiesKey };
         let attributes = CFDictionary::from_slices(
             &[surface_properties_key],
@@ -1837,13 +1840,53 @@ mod tests {
                 let bytes = CVPixelBufferGetBaseAddressOfPlane(&image_buffer, plane).cast::<u8>();
                 let length = CVPixelBufferGetBytesPerRowOfPlane(&image_buffer, plane)
                     * CVPixelBufferGetHeightOfPlane(&image_buffer, plane);
-                slice::from_raw_parts_mut(bytes, length).fill(128);
+                let stride = CVPixelBufferGetBytesPerRowOfPlane(&image_buffer, plane);
+                for (i, byte) in slice::from_raw_parts_mut(bytes, length)
+                    .iter_mut()
+                    .enumerate()
+                {
+                    *byte = if plane == 0 { luma(i % stride) } else { 128 };
+                }
             }
             assert_eq!(
                 CVPixelBufferUnlockBaseAddress(&image_buffer, CVPixelBufferLockFlags::empty()),
                 kCVReturnSuccess
             );
         }
+        image_buffer
+    }
+
+    #[test]
+    fn render_mirrored_core_video_surface() {
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(ScaledPixels(16.0), ScaledPixels(16.0)),
+        };
+        for mirrored in [false, true] {
+            let mut scene = Scene::default();
+            scene.insert_primitive(PaintSurface {
+                order: 0,
+                bounds,
+                content_mask: ContentMask { bounds },
+                mirrored,
+                image_buffer: gray_image_buffer(|x| if x < 8 { 255 } else { 0 }),
+            });
+            scene.finish();
+            let mut renderer =
+                MetalRenderer::new_headless(Arc::new(Mutex::new(InstanceBufferPool::default())))
+                    .unwrap();
+            let image = renderer
+                .render_scene_to_image(&scene, size(DevicePixels(16), DevicePixels(16)))
+                .unwrap();
+            let row: Vec<_> = image.pixels().iter().take(16).collect();
+            let (bright_left, bright_right) = (row[2][0] > 200, row[13][0] > 200);
+            assert_eq!((bright_left, bright_right), (!mirrored, mirrored));
+        }
+    }
+
+    #[test]
+    fn render_core_video_surface() {
+        let image_buffer = gray_image_buffer(|_| 128);
 
         let bounds = Bounds {
             origin: Point::default(),
@@ -1854,6 +1897,7 @@ mod tests {
             order: 0,
             bounds,
             content_mask: ContentMask { bounds },
+            mirrored: false,
             image_buffer: image_buffer.clone(),
         });
         drop(image_buffer);

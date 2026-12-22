@@ -5958,6 +5958,7 @@ impl Window {
         &mut self,
         bounds: Bounds<Pixels>,
         image_buffer: CFRetained<CVPixelBuffer>,
+        mirrored: bool,
     ) {
         use crate::PaintSurface;
 
@@ -5969,6 +5970,7 @@ impl Window {
             order: 0,
             bounds,
             content_mask,
+            mirrored,
             image_buffer,
         });
     }

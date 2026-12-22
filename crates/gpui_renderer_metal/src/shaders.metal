@@ -954,6 +954,9 @@ vertex SurfaceVertexOutput surface_vertex(
   // We are going to copy the whole texture, so the texture position corresponds
   // to the vertex's position within the unclipped surface bounds.
   float2 texture_position = clipped.unit_vertex;
+  if (surface.mirrored != 0u) {
+    texture_position.x = 1.0 - texture_position.x;
+  }
   return SurfaceVertexOutput{
       device_position,
       texture_position};
